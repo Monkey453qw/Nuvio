@@ -13,6 +13,10 @@ import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.plugins.PluginsUiState
 import com.nuvio.app.features.servers.ServerStreams
+import com.nuvio.app.features.usenet.BuiltInUsenetOrder
+import com.nuvio.app.features.usenet.UsenetPlayback
+import com.nuvio.app.features.usenet.UsenetRepository
+import com.nuvio.app.features.usenet.UsenetStreamSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -32,6 +37,19 @@ object StreamsRepository {
 
     private var activeJob: Job? = null
     private var activeRequestKey: String? = null
+    private var deferredBadges: DeferredStreamBadges? = null
+
+    init {
+        // A release that just failed for good, or played, is relabelled and moved in the list on screen.
+        scope.launch {
+            UsenetPlayback.outcomeChanges.drop(1).collect {
+                _uiState.update { current ->
+                    val groups = UsenetPlayback.arrangeOutcomes(current.groups)
+                    if (groups === current.groups) current else current.copy(groups = groups)
+                }
+            }
+        }
+    }
 
     fun requestToken(
         type: String,
@@ -87,11 +105,15 @@ object StreamsRepository {
             (currentState.groups.isNotEmpty() || currentState.emptyStateReason != null || currentState.isAnyLoading)
         ) {
             log.d { "Skipping stream reload for unchanged request type=$type id=$videoId" }
+            // Playback paused the badges of the streams shown; back on the list, they carry on.
+            deferredBadges?.resume()
             return
         }
 
         activeRequestKey = requestKey
         activeJob?.cancel()
+        deferredBadges?.cancel()
+        deferredBadges = null
         // Publish bootstrapping state immediately so the screen renders skeleton
         // placeholders right away; the heavy prologue runs off the caller thread.
         _uiState.value = StreamsUiState(
@@ -177,7 +199,7 @@ object StreamsRepository {
         }
 
         val isNativeServerRequest = ServerStreams.isNativeRequest(videoId)
-        val serverSources = ServerStreams.sources(type, videoId, season, episode, forceRefresh)
+        val serverSources = ServerStreams.sources(type, videoId, season, episode, forceRefresh, debridSettings)
         val preferredGroupIds = serverSources.filter { it.preferred }.mapTo(mutableSetOf()) { it.addonId }
         val installedAddons = if (isNativeServerRequest) emptyList() else AddonRepository.uiState.value.addons.enabledAddons()
         val pluginScrapers = if (AppFeaturePolicy.pluginsEnabled && !isNativeServerRequest) {
@@ -189,8 +211,10 @@ object StreamsRepository {
             repositories = pluginUiState.repositories,
             groupByRepository = pluginUiState.groupStreamsByRepository,
         )
+        // Built-in sources are searched on play, so a title can play even with no addon installed.
+        val usenetSource = if (isNativeServerRequest) null else UsenetStreamSource.create(type, videoId, season, episode, parentMetaId)
 
-        if (installedAddons.isEmpty() && pluginProviderGroups.isEmpty() && serverSources.isEmpty()) {
+        if (installedAddons.isEmpty() && pluginProviderGroups.isEmpty() && serverSources.isEmpty() && usenetSource == null) {
             _uiState.value = StreamsUiState(
                 requestToken = requestToken,
                 isAnyLoading = false,
@@ -209,12 +233,13 @@ object StreamsRepository {
                     addonName = addon.displayTitle.ifBlank { manifest.name },
                     addonId = addon.streamAddonInstanceId(manifest.id),
                     manifest = manifest,
+                    manifestUrl = addon.manifestUrl,
                 )
             }
 
         log.d { "Found ${streamAddons.size} addons for stream type=$type id=$videoId" }
 
-        if (streamAddons.isEmpty() && pluginProviderGroups.isEmpty() && serverSources.isEmpty()) {
+        if (streamAddons.isEmpty() && pluginProviderGroups.isEmpty() && serverSources.isEmpty() && usenetSource == null) {
             _uiState.value = StreamsUiState(
                 requestToken = requestToken,
                 isAnyLoading = false,
@@ -233,8 +258,15 @@ object StreamsRepository {
             streamAddons = streamAddons,
             serverSources = serverSources,
             pluginProviderGroups = pluginProviderGroups,
+            usenetSource = usenetSource,
         )
-        val installedAddonOrder = streamAddons.map { it.addonName }
+        // Built-in Usenet is listed where it was placed among the addons, and counts as one for auto-play.
+        val installedAddonOrder = BuiltInUsenetOrder.sourceOrder(
+            addonNames = streamAddons.map { it.addonName },
+            addonUrls = streamAddons.map { it.manifestUrl },
+            usenetName = usenetSource?.addonName,
+            addonsAbove = UsenetRepository.sources().addonsAbove,
+        )
         val initialGroups = StreamAutoPlaySelector.orderAddonStreams(streamAddons.map { addon ->
             AddonStreamGroup(
                 addonName = addon.addonName,
@@ -249,7 +281,8 @@ object StreamsRepository {
                 streams = emptyList(),
                 isLoading = true,
             )
-        } + serverSources.map { it.loadingGroup() }, installedAddonOrder, preferredGroupIds)
+        } + serverSources.map { it.loadingGroup() } + listOfNotNull(usenetSource?.loadingGroup()),
+            installedAddonOrder, preferredGroupIds)
         val isInitiallyLoading = initialGroups.any { it.isLoading }
         _uiState.value = StreamsUiState(
             requestToken = requestToken,
@@ -262,6 +295,13 @@ object StreamsRepository {
             showDirectAutoPlayOverlay = isDirectAutoPlayFlow,
         )
 
+        val badges = DeferredStreamBadges(scope, streamBadgeRules) { matched ->
+            _uiState.update { current ->
+                val groups = StreamBadgePresentation.merge(current.groups, matched)
+                if (groups === current.groups) current else current.copy(groups = groups)
+            }
+        }
+        deferredBadges = badges
             val pluginRemainingByAddonId = pluginProviderGroups
                 .associate { it.addonId to it.scrapers.size }
                 .toMutableMap()
@@ -269,6 +309,7 @@ object StreamsRepository {
 
             val installedAddonNames = installedAddonOrder.toSet()
             val installedAddonIds = streamAddons.map { it.addonId }.toSet()
+            val autoPlayAddonIds = installedAddonIds + listOfNotNull(usenetSource?.addonId)
             var autoSelectTriggered = false
             var timeoutElapsed = false
             fun evaluateAutoPlay(bingeGroupOnly: Boolean = false): StreamAutoPlayEvaluation =
@@ -358,7 +399,7 @@ object StreamsRepository {
                 if (
                     _uiState.value.groups.areAutoPlaySourcesLoaded(
                         source = playerSettings.streamAutoPlaySource,
-                        installedAddonIds = installedAddonIds,
+                        installedAddonIds = autoPlayAddonIds,
                     )
                 ) {
                     settleAutoPlay(evaluateAutoPlay())
@@ -366,10 +407,11 @@ object StreamsRepository {
             }
 
             fun presentStreamGroup(group: AddonStreamGroup): AddonStreamGroup {
-                val badgeGroup = StreamBadgePresentation.apply(
-                    groups = listOf(group),
-                    rules = streamBadgeRules,
-                ).firstOrNull() ?: group
+                // Results held from earlier predate releases tried since: label and arrange them again.
+                val arrangedGroup = UsenetPlayback.arrangeOutcomes(group)
+                val badgeGroup = badges.present(arrangedGroup) { stream ->
+                    DebridStreamPresentation.rendersBadges(stream, debridSettings)
+                }
                 return DebridStreamPresentation.apply(
                     groups = listOf(badgeGroup),
                     settings = debridSettings,
@@ -571,6 +613,8 @@ object StreamsRepository {
         PluginRepository.setLocalPluginSearchPaused(true)
         activeJob?.cancel()
         activeJob = null
+        // This hands over to playback: badges wait so they don't slow its start.
+        deferredBadges?.pause()
         _uiState.update { current ->
             if (!current.isAnyLoading && current.groups.none { it.isLoading }) {
                 current
@@ -596,6 +640,8 @@ object StreamsRepository {
         PluginRepository.setLocalPluginSearchPaused(true)
         activeJob?.cancel()
         activeJob = null
+        deferredBadges?.cancel()
+        deferredBadges = null
         activeRequestKey = null
         _uiState.value = StreamsUiState()
     }
