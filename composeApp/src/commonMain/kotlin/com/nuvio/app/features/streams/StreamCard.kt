@@ -42,8 +42,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.ui.SkeletonBlock
+import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.debrid.DebridProviders
 import com.nuvio.app.features.usenet.isLabelBadge
+import nuvio.composeapp.generated.resources.Res
+import nuvio.composeapp.generated.resources.streams_last_used
+import org.jetbrains.compose.resources.stringResource
 
 internal val LocalStreamHighlight = staticCompositionLocalOf<(StreamItem) -> String?> { { null } }
 
@@ -67,6 +71,7 @@ internal fun StreamCard(
     modifier: Modifier = Modifier,
     isCurrent: Boolean = false,
     currentLabel: String? = null,
+    isLastUsed: Boolean = false,
     outlined: Boolean = false,
 ) {
     val partyLabel = if (isCurrent) null else LocalStreamHighlight.current(stream)
@@ -127,6 +132,10 @@ internal fun StreamCard(
                 stream = stream,
                 appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
             ) {
+                if (isLastUsed) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    LastUsedStreamBadge()
+                }
                 if (isCurrent && !currentLabel.isNullOrBlank()) {
                     Spacer(modifier = Modifier.width(8.dp))
                     CurrentStreamBadge(label = currentLabel)
@@ -291,6 +300,30 @@ private fun StreamNameWithInstantService(
             )
         }
         trailingContent()
+    }
+}
+
+@Composable
+private fun LastUsedStreamBadge() {
+    val tokens = MaterialTheme.nuvio
+    val shape = StreamBadgeChipDefaults.shape
+    Box(
+        modifier = Modifier
+            .height(StreamBadgeChipSize.STREAM.containerHeight)
+            .clip(shape)
+            .background(tokens.colors.textPrimary)
+            .padding(horizontal = StreamBadgeChipDefaults.fileSizeHorizontalPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(Res.string.streams_last_used),
+            color = tokens.colors.background,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = StreamBadgeChipDefaults.fileSizeLetterSpacing,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

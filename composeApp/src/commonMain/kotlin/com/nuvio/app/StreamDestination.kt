@@ -43,6 +43,7 @@ import com.nuvio.app.features.usenet.UsenetPlayback
 import com.nuvio.app.features.streams.StreamBehaviorHints
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamLaunchStore
+import com.nuvio.app.features.streams.LastUsedStreamRepository
 import com.nuvio.app.features.streams.StreamLinkCacheRepository
 import com.nuvio.app.features.streams.StreamsRepository
 import com.nuvio.app.features.streams.StreamsScreen
@@ -72,6 +73,8 @@ private data class PendingP2pStreamOpen(
     val forceExternal: Boolean,
     val forceInternal: Boolean,
     val isAutoPlay: Boolean,
+    val lastUsedStream: StreamItem? = null,
+    val trackLastUsed: Boolean = true,
 )
 
 @Composable
@@ -174,6 +177,17 @@ internal fun StreamDestination(
         )
     }
 
+    fun rememberLastUsedStream(stream: StreamItem) {
+        LastUsedStreamRepository.record(
+            stream = stream,
+            type = launch.type,
+            videoId = effectiveVideoId,
+            parentMetaId = launch.parentMetaId,
+            season = launch.seasonNumber,
+            episode = launch.episodeNumber,
+        )
+    }
+
     suspend fun serverResumePositionMs(stream: StreamItem): Long? {
         if (stream.serverTarget == null || launch.startFromBeginning) return null
         val saved = WatchProgressRepository.progressForVideo(
@@ -190,9 +204,12 @@ internal fun StreamDestination(
         resolvedResumePositionMs: Long?,
         resolvedResumeProgressFraction: Float?,
         replaceStreamRoute: Boolean,
+        lastUsedStream: StreamItem? = null,
+        trackLastUsed: Boolean = true,
     ) {
         val infoHash = stream.p2pInfoHash ?: return
         val sentinelUrl = p2pSentinelUrl(infoHash, stream.p2pFileIdx)
+        if (trackLastUsed) rememberLastUsedStream(lastUsedStream ?: stream)
         if (playerSettings.streamReuseLastLinkEnabled) {
             val cacheKey = StreamLinkCacheRepository.contentKey(
                 type = launch.type,
@@ -274,6 +291,8 @@ internal fun StreamDestination(
         forceExternal: Boolean,
         forceInternal: Boolean,
         isAutoPlay: Boolean,
+        lastUsedStream: StreamItem? = null,
+        trackLastUsed: Boolean = true,
     ) {
         if (stream.p2pInfoHash == null) {
             if (isAutoPlay) StreamsRepository.skipAutoPlayStream(stream)
@@ -291,6 +310,8 @@ internal fun StreamDestination(
                 forceExternal = forceExternal,
                 forceInternal = forceInternal,
                 isAutoPlay = isAutoPlay,
+                lastUsedStream = lastUsedStream,
+                trackLastUsed = trackLastUsed,
             )
             return
         }
@@ -299,6 +320,8 @@ internal fun StreamDestination(
             resolvedResumePositionMs = resolvedResumePositionMs,
             resolvedResumeProgressFraction = resolvedResumeProgressFraction,
             replaceStreamRoute = isAutoPlay,
+            lastUsedStream = lastUsedStream,
+            trackLastUsed = trackLastUsed,
         )
     }
 
@@ -612,6 +635,7 @@ internal fun StreamDestination(
                 forceExternal = false,
                 forceInternal = true,
                 isAutoPlay = true,
+                lastUsedStream = selectedStream,
             )
             StreamsRepository.consumeAutoPlay()
             return@LaunchedEffect
@@ -663,6 +687,7 @@ internal fun StreamDestination(
                 clearKeys = stream.behaviorHints.clearKeys,
             )
         }
+        rememberLastUsedStream(selectedStream)
         val playerLaunch = PlayerLaunch(
             profileId = launch.profileId,
             title = launch.title,
@@ -738,7 +763,10 @@ internal fun StreamDestination(
         forceExternal: Boolean,
         forceInternal: Boolean,
         saveForReuse: Boolean = true,
+        lastUsedStream: StreamItem? = null,
+        trackLastUsed: Boolean = true,
     ) {
+        val lastUsedIdentity = lastUsedStream ?: stream
         if (stream.needsUsenetPreparation) {
             if (preparingServerStream) return
             streamRouteScope.launch {
@@ -778,6 +806,8 @@ internal fun StreamDestination(
                     forceInternal = forceInternal,
                     // An engine link ends with its session, so it is never kept for reuse.
                     saveForReuse = false,
+                    lastUsedStream = lastUsedIdentity,
+                    trackLastUsed = trackLastUsed,
                 )
             }
             return
@@ -801,6 +831,8 @@ internal fun StreamDestination(
                     resolvedResumeProgressFraction = resolvedResumeProgressFraction.takeIf { serverResumeMs == null },
                     forceExternal = false,
                     forceInternal = true,
+                    lastUsedStream = lastUsedIdentity,
+                    trackLastUsed = trackLastUsed,
                 )
             }
             return
@@ -822,6 +854,8 @@ internal fun StreamDestination(
                         resolvedResumeProgressFraction = resolvedResumeProgressFraction,
                         forceExternal = forceExternal,
                         forceInternal = forceInternal,
+                        lastUsedStream = lastUsedIdentity,
+                        trackLastUsed = trackLastUsed,
                     )
                     else -> {
                         resolved.toastMessage()?.let { NuvioToastController.show(it) }
@@ -848,6 +882,8 @@ internal fun StreamDestination(
                 forceExternal = forceExternal,
                 forceInternal = forceInternal,
                 isAutoPlay = false,
+                lastUsedStream = lastUsedIdentity,
+                trackLastUsed = trackLastUsed,
             )
             return
         }
@@ -869,6 +905,8 @@ internal fun StreamDestination(
                     forceInternal = forceInternal,
                     // The resolved URL expires after a few hours, so it isn't kept for reuse.
                     saveForReuse = false,
+                    lastUsedStream = lastUsedIdentity,
+                    trackLastUsed = trackLastUsed,
                 )
             }
             return
@@ -876,6 +914,7 @@ internal fun StreamDestination(
         if (stream.shouldOpenExternally) {
             val opened = stream.externalOpenUrl?.let { url -> openExternalStreamUrl(url) } == true
             if (opened) {
+                if (trackLastUsed) rememberLastUsedStream(lastUsedIdentity)
                 StreamsRepository.cancelLoading()
             }
             return
@@ -910,6 +949,7 @@ internal fun StreamDestination(
                 clearKeys = stream.behaviorHints.clearKeys,
             )
         }
+        if (trackLastUsed) rememberLastUsedStream(lastUsedIdentity)
         val playerLaunch = PlayerLaunch(
             profileId = launch.profileId,
             title = launch.title,
@@ -1018,6 +1058,7 @@ internal fun StreamDestination(
                         forceExternal = false,
                         forceInternal = false,
                         saveForReuse = stream != sharedStream?.stream,
+                        trackLastUsed = stream != sharedStream?.stream,
                     )
                 },
                 onStreamActionOpen = { stream, openExternally, resolvedResumePositionMs, resolvedResumeProgressFraction ->
@@ -1043,6 +1084,8 @@ internal fun StreamDestination(
                         resolvedResumePositionMs = pending.resumePositionMs,
                         resolvedResumeProgressFraction = pending.resumeProgressFraction,
                         replaceStreamRoute = pending.isAutoPlay,
+                        lastUsedStream = pending.lastUsedStream,
+                        trackLastUsed = pending.trackLastUsed,
                     )
                 },
                 onDismiss = {

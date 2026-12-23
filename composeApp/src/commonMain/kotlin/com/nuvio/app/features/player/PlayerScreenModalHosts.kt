@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.streams.rememberLastUsedStreamPreference
 import androidx.compose.runtime.Composable
 import com.nuvio.app.features.details.MetaDetailsUiState
 import com.nuvio.app.features.details.MetaVideo
@@ -183,6 +184,14 @@ internal fun PlayerScreenModalHosts(
         onDismiss = onVideoSettingsModalDismissed,
     )
 
+    val sourceLastUsedPreference = rememberLastUsedStreamPreference(
+        type = parentMetaType,
+        videoId = activeVideoId ?: parentMetaId,
+        parentMetaId = parentMetaId,
+        season = activeSeasonNumber,
+        episode = activeEpisodeNumber,
+    )
+
     PlayerSourcesPanel(
         visible = showSourcesPanel,
         streamsUiState = sourceStreamsState,
@@ -195,9 +204,18 @@ internal fun PlayerScreenModalHosts(
         onStreamSelected = onSourceStreamSelected,
         onReload = onReloadSources,
         onDismiss = onSourcesPanelDismissed,
+        lastUsedPreference = sourceLastUsedPreference,
     )
 
     if (isSeries) {
+        val selectedEpisodeForLastUsed = episodeStreamsPanelState.selectedEpisode
+        val episodeLastUsedPreference = rememberLastUsedStreamPreference(
+            type = parentMetaType,
+            videoId = selectedEpisodeForLastUsed?.id ?: activeVideoId ?: parentMetaId,
+            parentMetaId = parentMetaId,
+            season = selectedEpisodeForLastUsed?.season,
+            episode = selectedEpisodeForLastUsed?.episode,
+        )
         PlayerEpisodesPanel(
             visible = showEpisodesPanel,
             episodes = allEpisodes,
@@ -222,6 +240,7 @@ internal fun PlayerScreenModalHosts(
             onBackToEpisodes = onBackToEpisodes,
             onReloadEpisodeStreams = onReloadEpisodeStreams,
             onDismiss = onEpisodesPanelDismissed,
+            lastUsedPreference = episodeLastUsedPreference,
         )
     }
 

@@ -226,6 +226,14 @@ fun StreamsScreen(
         )
     }
 
+    val lastUsedPreference = rememberLastUsedStreamPreference(
+        type = type,
+        videoId = videoId,
+        parentMetaId = parentMetaId,
+        season = seasonNumber,
+        episode = episodeNumber,
+    )
+
     if (showLoadingScreen) return
 
     BoxWithConstraints(
@@ -235,6 +243,7 @@ fun StreamsScreen(
     ) {
         val isTabletLayout = maxWidth >= 768.dp
 
+        CompositionLocalProvider(LocalLastUsedStreamPreference provides lastUsedPreference) {
         if (isTabletLayout) {
             TabletStreamsLayout(
                 isEpisode = isEpisode,
@@ -279,6 +288,7 @@ fun StreamsScreen(
                 onStreamLongPress = { stream -> streamActionsTarget = stream },
                 onRefresh = reloadStreams,
             )
+        }
         }
 
         Row(
@@ -695,10 +705,17 @@ internal fun StreamList(
     modifier: Modifier = Modifier,
 ) {
     val filterSelection by StreamSourceFilterMemory.selection.collectAsStateWithLifecycle()
+    val lastUsedPreference = LocalLastUsedStreamPreference.current
     val filteredGroups = remember(
         uiState.filteredGroups,
         filterSelection,
-    ) { StreamSourceFilters.applyTo(uiState.filteredGroups, filterSelection) }
+        lastUsedPreference,
+    ) {
+        LastUsedStreamSelector.orderGroups(
+            StreamSourceFilters.applyTo(uiState.filteredGroups, filterSelection),
+            lastUsedPreference,
+        )
+    }
     val hasGroups = filteredGroups.isNotEmpty()
     val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() }
     val anyLoading = filteredGroups.any { it.isLoading }
@@ -788,6 +805,7 @@ internal fun StreamList(
                         onStreamLongPress = onStreamLongPress,
                         resumePositionMs = resumePositionMs,
                         resumeProgressFraction = resumeProgressFraction,
+                        lastUsedPreference = lastUsedPreference,
                     )
                 }
                 if (anyLoading) {
@@ -819,6 +837,7 @@ private fun LazyListScope.streamSection(
     onStreamLongPress: (StreamItem) -> Unit,
     resumePositionMs: Long?,
     resumeProgressFraction: Float?,
+    lastUsedPreference: LastUsedStreamPreference,
 ) {
     if (group.streams.isEmpty() && !group.isLoading) return
 
@@ -833,13 +852,30 @@ private fun LazyListScope.streamSection(
     }
 
     val streamsBySource = group.streams.groupBy { stream ->
-        stream.sourceName?.takeIf { it.isNotBlank() } ?: stream.addonName
+        LastUsedStreamSelector.sourceNameOf(stream)
     }
-    val sortedSources = streamsBySource.keys.sortedBy { it.lowercase() }
+    val preferredSource = LastUsedStreamSelector.preferredSourceForGroup(group, lastUsedPreference)
+    val sortedSources = streamsBySource.keys.sortedWith(
+        compareBy<String>(
+            { !LastUsedStreamSelector.sourceNameMatches(it, preferredSource) },
+            { it.lowercase() },
+        ),
+    )
     val showSourceHeaders = sortedSources.size > 1
 
     sortedSources.forEachIndexed { sourceIndex, sourceName ->
-        val sourceStreams = streamsBySource[sourceName].orEmpty()
+        val orderedStreams = LastUsedStreamSelector.orderStreamsForSource(
+            streams = streamsBySource[sourceName].orEmpty(),
+            group = group,
+            sourceName = sourceName,
+            preference = lastUsedPreference,
+        )
+        val taggedStream = LastUsedStreamSelector.taggedStream(
+            streams = orderedStreams,
+            group = group,
+            sourceName = sourceName,
+            preference = lastUsedPreference,
+        )
         if (showSourceHeaders) {
             item(key = "source_${sectionKey}_$sourceIndex") {
                 StreamSourceHeader(sourceName = sourceName)
@@ -847,7 +883,7 @@ private fun LazyListScope.streamSection(
         }
 
         itemsIndexed(
-            items = sourceStreams,
+            items = orderedStreams,
             key = { index, stream ->
                 streamCardRenderKey(
                     sectionKey = sectionKey,
@@ -869,6 +905,7 @@ private fun LazyListScope.streamSection(
                 showFileSizeBadges = showFileSizeBadges,
                 showAddonLogo = showAddonLogo,
                 badgePlacement = badgePlacement,
+                isLastUsed = stream === taggedStream,
                 onClick = {
                     if (isSelectable) {
                         onStreamSelected(stream, resumePositionMs, resumeProgressFraction)

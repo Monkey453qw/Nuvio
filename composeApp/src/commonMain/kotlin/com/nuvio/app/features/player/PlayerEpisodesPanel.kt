@@ -45,6 +45,7 @@ import com.nuvio.app.core.ui.NuvioAnimatedWatchedBadge
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.features.details.MetaVideo
+import com.nuvio.app.features.streams.LastUsedStreamPreference
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamsUiState
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
@@ -83,6 +84,7 @@ fun PlayerEpisodesPanel(
     onBackToEpisodes: () -> Unit,
     onReloadEpisodeStreams: () -> Unit,
     onDismiss: () -> Unit,
+    lastUsedPreference: LastUsedStreamPreference = LastUsedStreamPreference(),
     modifier: Modifier = Modifier,
 ) {
     PlayerSidePanel(
@@ -117,6 +119,7 @@ fun PlayerEpisodesPanel(
                     onStreamSelected = onEpisodeStreamSelected,
                     onBack = onBackToEpisodes,
                     onReload = onReloadEpisodeStreams,
+                    lastUsedPreference = lastUsedPreference,
                     modifier = Modifier.weight(1f),
                 )
             } else {
@@ -437,6 +440,7 @@ private fun EpisodeStreamsPanelContent(
     onStreamSelected: (StreamItem, MetaVideo) -> Unit,
     onBack: () -> Unit,
     onReload: () -> Unit,
+    lastUsedPreference: LastUsedStreamPreference = LastUsedStreamPreference(),
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.nuvio
@@ -492,6 +496,7 @@ private fun EpisodeStreamsPanelContent(
             onStreamSelected = { stream -> onStreamSelected(stream, episode) },
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
+            lastUsedPreference = lastUsedPreference,
         )
     }
 }

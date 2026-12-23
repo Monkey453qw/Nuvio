@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.features.debrid.DebridSettingsRepository
 import com.nuvio.app.features.streams.LocalStreamSizeLabelFormat
+import com.nuvio.app.features.streams.LastUsedStreamPreference
+import com.nuvio.app.features.streams.LastUsedStreamSelector
 import com.nuvio.app.features.streams.StreamBadgeSettingsRepository
 import com.nuvio.app.features.streams.StreamCard
 import com.nuvio.app.features.streams.StreamCardSkeleton
@@ -52,6 +54,7 @@ internal fun PlayerStreamList(
     ),
     currentStream: PlayerCurrentStream? = null,
     currentLabel: String? = null,
+    lastUsedPreference: LastUsedStreamPreference = LastUsedStreamPreference(),
 ) {
     val debridSettings by remember {
         DebridSettingsRepository.ensureLoaded()
@@ -64,7 +67,12 @@ internal fun PlayerStreamList(
     val rawStreams = streamsUiState.allStreams
     val rawGroups = streamsUiState.filteredGroups
     val filterSelection by StreamSourceFilterMemory.selection.collectAsStateWithLifecycle()
-    val streams = remember(rawStreams, filterSelection) { rawStreams.filter { StreamSourceFilters.matches(it, filterSelection) } }
+    val streams = remember(rawStreams, filterSelection, lastUsedPreference) {
+        LastUsedStreamSelector.orderFlatStreams(
+            rawStreams.filter { StreamSourceFilters.matches(it, filterSelection) },
+            lastUsedPreference,
+        )
+    }
     val visibleGroups = remember(rawGroups, filterSelection) { StreamSourceFilters.applyTo(rawGroups, filterSelection) }
     val listState = rememberLazyListState()
     var userScrolledList by remember { mutableStateOf(false) }
@@ -113,6 +121,9 @@ internal fun PlayerStreamList(
 
         else -> {
             val streamKeys = remember(streams) { streams.stablePlayerKeys() }
+            val taggedStream = remember(streams, lastUsedPreference) {
+                LastUsedStreamSelector.taggedFlatStream(streams, lastUsedPreference)
+            }
             val currentStreamIndex = remember(streams, currentStream) {
                 streams.currentPlayerStreamIndex(currentStream)
             }
@@ -145,6 +156,7 @@ internal fun PlayerStreamList(
                         badgePlacement = streamBadgeSettings.badgePlacement,
                         isCurrent = index == currentStreamIndex,
                         currentLabel = currentLabel,
+                        isLastUsed = stream === taggedStream,
                         onClick = { onStreamSelected(stream) },
                     )
                 }

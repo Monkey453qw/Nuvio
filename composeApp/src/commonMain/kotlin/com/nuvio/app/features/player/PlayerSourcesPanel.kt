@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.features.streams.LastUsedStreamPreference
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamSourceFilterMemory
 import com.nuvio.app.features.streams.StreamSourceFilterRow
@@ -37,6 +38,7 @@ fun PlayerSourcesPanel(
     onStreamSelected: (StreamItem) -> Unit,
     onReload: () -> Unit,
     onDismiss: () -> Unit,
+    lastUsedPreference: LastUsedStreamPreference = LastUsedStreamPreference(),
     modifier: Modifier = Modifier,
 ) {
     val tokens = MaterialTheme.nuvio
@@ -101,6 +103,7 @@ fun PlayerSourcesPanel(
                 modifier = Modifier.weight(1f),
                 currentStream = currentStream,
                 currentLabel = stringResource(Res.string.compose_player_playing),
+                lastUsedPreference = lastUsedPreference,
             )
         }
     }
