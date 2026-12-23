@@ -1,8 +1,11 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.player.skip.SkipInterval
+
 /**
  * Reads the chapters once per source, when it has loaded: libmpv lists them itself, ExoPlayer
- * reads them from the file (when allowed), so a rebuffer must not read them again.
+ * reads them from the file (when allowed), so a rebuffer must not read them again. They always
+ * feed skip intro, and reach the chapter UI only while "Show Chapters" is on, on either engine.
  */
 internal suspend fun PlayerScreenRuntime.loadChaptersIfNeeded() {
     val controller = playerController ?: return
@@ -11,7 +14,7 @@ internal suspend fun PlayerScreenRuntime.loadChaptersIfNeeded() {
     val loaded = PlayerChapters.normalize(controller.getChapters())
     if (activeSourceUrl != sourceUrl || playerController !== controller) return
     chaptersLoadedForSourceUrl = sourceUrl
-    chapters = loaded
+    chapters = if (playerSettingsUiState.androidExoChaptersEnabled) loaded else emptyList()
     onChaptersLoaded(loaded)
 }
 
@@ -72,4 +75,9 @@ internal fun PlayerScreenRuntime.clearChapterSkipState() {
 internal fun PlayerScreenRuntime.recomputeMergedSkipIntervals() {
     val isMovie = (contentType ?: parentMetaType).equals("movie", ignoreCase = true)
     skipIntervals = mergeSkipIntervals(apiSkipIntervals, chapterSkipIntervals, isMovie = isMovie)
+}
+
+internal fun PlayerScreenRuntime.contentEndMarkerIntervals(): List<SkipInterval> {
+    val isMovie = (contentType ?: parentMetaType).equals("movie", ignoreCase = true)
+    return mergeSkipIntervals(contentEndIntervals, chapterSkipIntervals, isMovie = isMovie)
 }
