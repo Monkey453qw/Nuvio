@@ -137,6 +137,13 @@ class LastUsedStreamSelectorTest {
         )
         assertTrue(LastUsedStreamSelector.matches(byUrl, urlLink))
 
+        val sizedStream = StreamItem(
+            name = "Saved 1080p",
+            addonName = "Addon A",
+            addonId = "addon:a",
+            sourceName = "Source A",
+            behaviorHints = StreamBehaviorHints(videoSize = 2L * 1024L * 1024L * 1024L),
+        )
         val fallback = LastUsedLink(
             addonId = "addon:a",
             addonName = "Addon A",
@@ -145,10 +152,10 @@ class LastUsedStreamSelectorTest {
             videoSize = 2L * 1024L * 1024L * 1024L,
             lastUsedAtMs = 10L,
         )
-        assertTrue(LastUsedStreamSelector.matches(byUrl, fallback))
+        assertTrue(LastUsedStreamSelector.matches(sizedStream, fallback))
         assertFalse(
             LastUsedStreamSelector.matches(
-                byUrl,
+                sizedStream,
                 fallback.copy(videoSize = 1L * 1024L * 1024L * 1024L),
             ),
         )
